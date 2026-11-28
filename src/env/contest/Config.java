@@ -24,7 +24,7 @@ public final class Config {
         if (width<3 || height<3 || agents<1 || agents>8 || capacity<1 || steps<1 || minerals<0 || obstacles<0 || lease<1
                 || values.length!=3 || Arrays.stream(values).anyMatch(v->v<=0)
                 || !Set.of("frontier","sectors").contains(exploration)
-                || Arrays.stream(variants).anyMatch(v->!Set.of("A","B","C","D").contains(v)))
+                || Arrays.stream(variants).anyMatch(v->!Set.of("A","B","C","D","E").contains(v)))
             throw new IllegalArgumentException("Invalid scenario parameters");
         List<Game.Pos> ds = new ArrayList<>();
         for (String pair:p.getProperty("depots","0,0;"+(width-1)+","+(height-1)).split(";")) {

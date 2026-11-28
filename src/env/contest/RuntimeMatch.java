@@ -7,6 +7,7 @@ import java.util.*;
 public final class RuntimeMatch {
     static Game game;
     static Strategy strategy;
+    static LlmPolicy llm;
     static TeamMap.Knowledge[] shared;
     static ClaimBoard.Board[] boards;
     static final Set<Integer> registered=java.util.concurrent.ConcurrentHashMap.newKeySet();

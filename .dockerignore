@@ -11,3 +11,11 @@ doc
 .agents
 .codex
 .aws
+.env
+
+# Arquivos locais do relatório e da partida de teste
+compilado-resultados-apresentacao.md
+config/small-llm.properties
+figuras-codigo/
+figuras-resultados/
+relatorio-gold-miners.tex

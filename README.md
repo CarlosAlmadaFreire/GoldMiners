@@ -79,6 +79,28 @@ Jason, recebendo explicitamente o mapa conhecido. O suporte de estratégia Java
 a negociação. O algoritmo genético, outra AOP e o conselheiro LLM são extensões
 opcionais do relatório e não estão implementados.
 
+## Variante E com OpenAI
+
+Preencha `OPENAI_API_KEY` no arquivo local `.env`. Em um clone novo, copie
+`.env.example` para `.env` antes de preencher. O arquivo com a chave é excluído
+do Git e do contexto de build do Docker.
+
+Para o primeiro teste, rode A (vermelho) contra E (azul) em um mapa 8×8, com
+um minerador por time e até oito rodadas (no máximo oito consultas à API):
+
+```bash
+./executar.sh gradle run --no-daemon --console=plain -Pconfig=config/small-llm.properties -Poutput=resultados/partida-a-e.csv
+```
+
+E escolhe cada ação pelo modelo indicado em `OPENAI_MODEL` (padrão
+`gpt-4.1-mini`). O modelo recebe a percepção atual, o mapa privado do
+minerador, sua carga, os depósitos e as rodadas restantes. O ambiente
+continua validando ações e calculando o placar. O terminal registra
+`LLM_DECISION` com a ação, o status e a latência. Em caso de erro ou de
+resposta inválida, o agente executa `skip` naquela rodada. Confira os
+status antes de interpretar o placar. A bateria padrão de experimentos
+continua com A–D.
+
 ## Regras da simulação
 
 - Cada minerador submete exatamente uma ação por rodada: mover em quatro direções,

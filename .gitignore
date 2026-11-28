@@ -20,3 +20,15 @@ __MACOSX/
 
 # Python experiment runner
 __pycache__/
+
+# Local API credentials
+.env
+
+*compilado-resultados
+
+# Arquivos locais do relatório e da partida de teste
+compilado-resultados-apresentacao.md
+config/small-llm.properties
+figuras-codigo/
+figuras-resultados/
+relatorio-gold-miners.tex

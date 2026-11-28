@@ -1,6 +1,7 @@
 package contest;
 
 import java.nio.file.*;
+import java.util.List;
 
 /** Shared launcher for Gradle, Docker and experiment subprocesses. */
 public final class MatchLauncher {
@@ -42,6 +43,8 @@ public final class MatchLauncher {
     public static void main(String[] args) throws Exception {
         String scenario = args.length > 0 ? args[0] : "config/default.properties";
         Config config = Config.load(scenario);
+        if (List.of(config.variants).contains("E") && RuntimeMatch.llm == null)
+            RuntimeMatch.llm = LlmPolicy.fromEnvironment();
         Path generated = Path.of(System.getProperty("contest.project", "build/match.jcm"));
         Files.createDirectories(generated.toAbsolutePath().getParent());
         Files.createDirectories(Path.of("log"));
