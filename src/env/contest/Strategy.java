@@ -14,7 +14,7 @@ public final class Strategy {
         privateMaps=new TeamMap.Knowledge[game.positions.length];targets=new Game.Pos[game.positions.length];
         Arrays.setAll(privateMaps,i->new TeamMap.Knowledge());
     }
-    TeamMap.Knowledge knowledge(int id){return game.config.variants[game.team(id)].equals("A")?privateMaps[id]:shared[game.team(id)];}
+    TeamMap.Knowledge knowledge(int id){return Set.of("A","E").contains(game.config.variants[game.team(id)])?privateMaps[id]:shared[game.team(id)];}
     private int observedRound=-1;
     private final int[] plannedRound={-1,-1};
     private String[] actions;

@@ -2,7 +2,7 @@
 
 !start.
 +!start : finished(true) <- !finish.
-+!start : variant(a) | variant(b) <- !turn.
++!start : variant(a) | variant(b) | variant(e) <- !turn.
 +!start : variant(c) | variant(d) <- true.
 +!start <- .wait(50); !start.
 

@@ -2,6 +2,7 @@
 """Executa partidas JaCaMo reais e preserva configurações, logs e métricas."""
 import argparse
 import csv
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import hashlib
 import itertools
@@ -96,7 +97,18 @@ def run_match(case, classpath, folder, timeout):
     if len(rows) != 1:
         raise ValueError('A partida deve produzir exatamente uma linha')
     row = rows[0]
-    validate(row, log_path.read_text(encoding='utf-8', errors='replace'), config)
+    output = log_path.read_text(encoding='utf-8', errors='replace')
+    validate(row, output, config)
+    if 'E' in (config['red'], config['blue']):
+        decisions = re.findall(r'LLM_DECISION miner=(\w+) round=(\d+) action=(\w+) status=(\w+) elapsed_ms=(\d+)', output)
+        failures = [decision for decision in decisions if decision[3] != 'ok']
+        expected = (int(row['rounds']) * int(config['agents']) *
+                    sum(config[side] == 'E' for side in ('red', 'blue')))
+        if len({(miner, turn) for miner, turn, *_ in decisions}) != expected or len(decisions) != expected:
+            raise ValueError(f'Registros de decisões LLM incompletos ou duplicados; consulte {log_path}')
+        if failures:
+            statuses = ', '.join(sorted({decision[3] for decision in failures}))
+            raise ValueError(f'{len(failures)}/{expected} decisões LLM com erro ({statuses}); consulte {log_path}')
     return row, elapsed
 
 
@@ -134,15 +146,17 @@ def main(argv=None):
     parser.add_argument('--repeticoes', '--seeds', type=int, default=3)
     parser.add_argument('--semente', type=int, default=42)
     parser.add_argument('--cenarios', nargs='+', type=Path, default=[ROOT/'config/small.properties', ROOT/'config/default.properties'])
-    parser.add_argument('--variantes', nargs='+', choices=list('ABCD'), default=list('ABCD'))
+    parser.add_argument('--variantes', nargs='+', choices=list('ABCDE'), default=list('ABCD'))
     parser.add_argument('--exploracoes', nargs='+', choices=['frontier', 'sectors'], default=['frontier', 'sectors'])
     parser.add_argument('--todos-confrontos', action='store_true')
     parser.add_argument('--passos', type=int)
+    parser.add_argument('--agentes', type=int, choices=range(1, 9))
+    parser.add_argument('--paralelas', type=int, default=1)
     parser.add_argument('--timeout', type=int, default=180)
     parser.add_argument('--saida', type=Path, default=ROOT/'resultados')
     args = parser.parse_args(argv)
-    if args.repeticoes < 1 or args.timeout < 1 or (args.passos is not None and args.passos < 1):
-        parser.error('repeticoes, timeout e passos devem ser positivos')
+    if args.repeticoes < 1 or args.timeout < 1 or args.paralelas < 1 or (args.passos is not None and args.passos < 1):
+        parser.error('repeticoes, timeout, paralelas e passos devem ser positivos')
     scenarios = list(dict.fromkeys(p.resolve() for p in args.cenarios))
     if args.validar:
         scenarios = [ROOT/'config/small.properties']
@@ -159,6 +173,11 @@ def main(argv=None):
             print(i, case['scenario'].name, case['red'], case['blue'], case['exploration'], case['seed'])
         print(f'Total: {len(plan)} partidas')
         return 0
+    uses_llm = any('E' in (case['red'], case['blue']) for case in plan)
+    if uses_llm and not os.environ.get('OPENAI_API_KEY', '').strip():
+        parser.error('Preencha OPENAI_API_KEY no .env antes de rodar a variante E com Docker.')
+    if args.validar and args.paralelas > 1:
+        parser.error('A validação determinística deve rodar em sequência.')
     gradle = os.environ.get('GRADLE_CMD') or ('gradle' if shutil.which('gradle') else str(ROOT/'gradlew'))
     subprocess.run([gradle, 'preparar', '--no-daemon', '--console=plain'], cwd=ROOT, check=True)
     classpath = (ROOT/'build/runtime-classpath.txt').read_text().strip()
@@ -169,33 +188,44 @@ def main(argv=None):
                 'java': subprocess.run(['java', '-version'], capture_output=True, text=True).stderr,
                 'fontes_sha256': {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                                   for p in [ROOT/'build.gradle', *sorted((ROOT/'src').rglob('*.java')), *sorted((ROOT/'src/agt').rglob('*.asl')), *sorted((ROOT/'src/org').glob('*.xml'))]}}
+    if uses_llm:
+        manifest['openai_model'] = os.environ.get('OPENAI_MODEL', '').strip() or 'gpt-4.1-mini'
+    print(f'Resultados em andamento: {destination}', flush=True)
+
+    def play(item):
+        i, case = item
+        folder = destination / f'{i:04d}-{case["scenario"].stem}-{case["red"]}-{case["blue"]}-{case["exploration"]}-{case["seed"]}'
+        folder.mkdir()
+        config = properties(case['scenario'])
+        config.update(red=case['red'], blue=case['blue'], seed=str(case['seed']), exploration=case['exploration'])
+        if args.passos or args.validar:
+            config['steps'] = str(args.passos or 30)
+        if args.agentes:
+            config['agents'] = str(args.agentes)
+        case['config'] = config
+        (folder/'cenario.properties').write_text(''.join(f'{k}={v}\n' for k,v in config.items()), encoding='utf-8')
+        row = dict.fromkeys(META + FIELDS, '')
+        row.update(partida=i, cenario=str(case['scenario'].relative_to(ROOT)) if case['scenario'].is_relative_to(ROOT) else str(case['scenario']),
+                   repeticao=case['repetition'], status='erro', seed=case['seed'], red_variant=case['red'], blue_variant=case['blue'], exploration=case['exploration'])
+        try:
+            result, elapsed = run_match(case, classpath, folder, args.timeout)
+            row.update(result, tempo_processo_ms=elapsed, status='ok')
+            print(f'OK {i}/{len(plan)} {folder.name}: {row["red_score"]} x {row["blue_score"]}', flush=True)
+        except (OSError, RuntimeError, ValueError) as exc:
+            row.update(status='erro', erro=str(exc))
+            print(f'ERRO {i}/{len(plan)}: {exc}', flush=True)
+        return row
+
     records, failures = [], 0
-    with (destination/'metricas.csv').open('w', newline='') as stream:
+    with (destination/'metricas.csv').open('w', newline='') as stream, ThreadPoolExecutor(args.paralelas) as pool:
         writer = csv.DictWriter(stream, fieldnames=META + FIELDS)
         writer.writeheader()
-        for i, case in enumerate(plan, 1):
-            folder = destination / f'{i:04d}-{case["scenario"].stem}-{case["red"]}-{case["blue"]}-{case["exploration"]}-{case["seed"]}'
-            folder.mkdir()
-            config = properties(case['scenario'])
-            config.update(red=case['red'], blue=case['blue'], seed=str(case['seed']), exploration=case['exploration'])
-            if args.passos or args.validar:
-                config['steps'] = str(args.passos or 30)
-            case['config'] = config
-            (folder/'cenario.properties').write_text(''.join(f'{k}={v}\n' for k,v in config.items()), encoding='utf-8')
-            row = dict.fromkeys(META + FIELDS, '')
-            row.update(partida=i, cenario=str(case['scenario'].relative_to(ROOT)) if case['scenario'].is_relative_to(ROOT) else str(case['scenario']),
-                       repeticao=case['repetition'], status='erro', seed=case['seed'], red_variant=case['red'], blue_variant=case['blue'], exploration=case['exploration'])
-            try:
-                result, elapsed = run_match(case, classpath, folder, args.timeout)
-                row.update(result, tempo_processo_ms=elapsed, status='ok')
-                if args.validar and i == len(plan):
-                    if any(str(row[k]) != str(records[0][k]) for k in FIELDS):
-                        raise ValueError('Repetição da mesma semente produziu resultado diferente')
-                print(f'OK {i}/{len(plan)} {folder.name}: {row["red_score"]} x {row["blue_score"]}', flush=True)
-            except (OSError, RuntimeError, ValueError) as exc:
-                row.update(status='erro', erro=str(exc))
-                failures += 1
-                print(f'ERRO {i}/{len(plan)}: {exc}', flush=True)
+        for row in pool.map(play, enumerate(plan, 1)):
+            if args.validar and row['partida'] == len(plan) and row['status'] == 'ok':
+                if any(str(row[k]) != str(records[0][k]) for k in FIELDS):
+                    row.update(status='erro', erro='Repetição da mesma semente produziu resultado diferente')
+                    print(f'ERRO {len(plan)}/{len(plan)}: {row["erro"]}', flush=True)
+            failures += row['status'] != 'ok'
             writer.writerow(row)
             stream.flush()
             records.append(row)

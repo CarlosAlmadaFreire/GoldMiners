@@ -2,6 +2,7 @@ package contest;
 
 import cartago.*;
 import jason.asSyntax.*;
+import java.util.List;
 
 /** Private perception/action artifact; never publishes another agent's view. */
 public class MinerBody extends Artifact {
@@ -27,7 +28,15 @@ public class MinerBody extends Artifact {
     @OPERATION void recommend(OpFeedbackParam<Term> action){
         if(!owner())return;
         String variant=RuntimeMatch.game.config.variants[RuntimeMatch.game.team(id)];
-        action.set(new Atom(RuntimeMatch.strategy.action(id)));
+        if (variant.equals("E")) {
+            Game game = RuntimeMatch.game;
+            Game.View view = game.view(id);
+            RuntimeMatch.observe(id);
+            var known = List.copyOf(RuntimeMatch.strategy.knowledge(id).cells.values());
+            action.set(new Atom(RuntimeMatch.llm.action(RuntimeMatch.name(id), game.config, view, known)));
+        } else {
+            action.set(new Atom(RuntimeMatch.strategy.action(id)));
+        }
     }
     @OPERATION void execute(String action) throws Exception {
         if(!owner())return;
